@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.key
+*.pem
+*.crt
+*.csr
+*.srl
+certs/
+.env
+.DS_Store
