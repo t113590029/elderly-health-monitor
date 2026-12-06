@@ -1,10 +1,34 @@
+# Python
 .venv/
 __pycache__/
+
+# Keys & certificates (blocked in every folder)
 *.key
 *.pem
 *.crt
 *.csr
 *.srl
-certs/
+*.crl
+
+# Secrets
 .env
+
+# Database (contains health data)
+*.db
+*.sqlite
+*.sqlite3
+
+# Linux kernel module build files
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+*.cmd
+.*.cmd
+Module.symvers
+modules.order
+.tmp_versions/
+
+# macOS
 .DS_Store
