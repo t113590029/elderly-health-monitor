@@ -1,0 +1,11 @@
+# ── 1883 過渡期：匿名連線（只限本機），M3 移除 ──
+topic readwrite elder/#
+
+# ── 後端：只能讀，不能寫 ──
+user backend
+topic read elder/+/vitals
+topic read elder/+/heartbeat
+
+# ── 每台裝置：只能寫自己的 topic（%u = 憑證 CN）──
+pattern write elder/%u/vitals
+pattern write elder/%u/heartbeat
