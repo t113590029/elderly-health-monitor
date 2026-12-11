@@ -5,6 +5,8 @@ topic readwrite elder/#
 user backend
 topic read elder/+/vitals
 topic read elder/+/heartbeat
+# pattern 對所有使用者都生效，明確禁止 backend 寫入 elder/backend/...
+topic deny elder/backend/#
 
 # ── 每台裝置：只能寫自己的 topic（%u = 憑證 CN）──
 pattern write elder/%u/vitals

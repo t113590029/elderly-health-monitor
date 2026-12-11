@@ -1,5 +1,9 @@
 # broker – Mosquitto 設定（TLS + mTLS + ACL）
 
+## 版本需求
+
+已在 **Mosquitto 2.1.4** 測試。本設定使用 `listener_allow_anonymous`（2.1 起新增），舊版本需改用 `per_listener_settings`。
+
 ## 啟動
 
 ```bash
@@ -23,7 +27,7 @@
 | `use_identity_as_username` | 身分取自憑證 CN，不信任客戶端自己填的帳號 |
 | `use_username_as_clientid` | Client ID 強制等於 CN，防止冒用 Client ID 把別人踢下線 |
 | ACL `pattern write elder/%u/...` | 裝置只能寫自己的 topic，不能偽造別人的數據 |
-| ACL `user backend` | 後端只能讀、不能寫 |
+| ACL `user backend` | 後端只能讀、不能寫；`pattern` 對所有使用者生效，因此另加 `topic deny elder/backend/#` |
 | `max_packet_size 1024` | 超大封包直接斷線，防止資源耗盡（DoS） |
 
 ## 連線範例（8883）
@@ -43,3 +47,6 @@ mosquitto_pub -h localhost -p 8883 \
 | dev02 用 `-i dev01` 冒充 Client ID | 被改回 dev02 | ✅ `connected as dev02` |
 | dev02 寫 `elder/dev01/vitals` | 拒絕 | ✅ `Denied PUBLISH` |
 | 2000 bytes 封包 | 斷線 | ✅ `oversize packet` |
+| backend 讀 `elder/+/vitals` | 成功 | ✅ 收到 dev01 資料 |
+| backend 寫 `elder/backend/vitals` | 拒絕 | ✅ `Denied PUBLISH` |
+| backend 寫 `elder/dev01/vitals` | 拒絕 | ✅ `Denied PUBLISH` |
