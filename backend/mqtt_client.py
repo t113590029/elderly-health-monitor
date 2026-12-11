@@ -3,6 +3,7 @@ import json
 import paho.mqtt.client as mqtt
 import sqlite3
 from datetime import datetime
+import re
 
 from database import (
     get_server_time,
@@ -111,8 +112,8 @@ def on_message(client, userdata, message):
         device_id = parts[1]
         message_type = parts[2]
 
-        if not device_id:
-            raise ValueError("Missing device ID.")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", device_id):
+            raise ValueError("Invalid device ID.")
 
         if data.get("device_id") != device_id:
             raise ValueError("Device ID mismatch.")
@@ -136,7 +137,9 @@ def on_message(client, userdata, message):
 
     except sqlite3.Error as error:
         print(f"[Database] Error: {error}")
-
+        
+    except Exception as error:
+        print(f"[MQTT] Unexpected error: {type(error).__name__}")
 
 def create_mqtt_client():
     """建立並設定 MQTT Client。"""
