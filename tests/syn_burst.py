@@ -7,6 +7,7 @@ counts how many succeed vs. time out. Run it against OUR OWN VM only.
     python3 tests/syn_burst.py --serve --port 8883
     # terminal 2: the burst
     python3 tests/syn_burst.py --host 127.0.0.1 --port 8883 --count 50
+    python3 tests/syn_burst.py --host ::1 --port 8883 --count 50   # IPv6
 
 Expected:
   module NOT loaded -> 50 connected, 0 blocked
@@ -21,9 +22,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 def serve(port):
     # Large backlog so the listener itself never refuses a burst.
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # Dual-stack: one socket accepts both IPv4 and IPv6 (::1) connections.
+    srv = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("0.0.0.0", port))
+    srv.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    srv.bind(("::", port))
     srv.listen(256)
     print(f"test listener on port {port}, Ctrl+C to stop")
     try:
@@ -39,8 +42,10 @@ def serve(port):
 def burst(host, port, count, timeout):
     # Fire all attempts at the same moment (one thread each), so the whole
     # burst lands inside one rate-limit window.
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
     def attempt(_):
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s = socket.socket(family, socket.SOCK_STREAM)
         s.settimeout(timeout)
         try:
             s.connect((host, port))

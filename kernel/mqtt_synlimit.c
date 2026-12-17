@@ -3,9 +3,9 @@
  * mqtt_synlimit - Netfilter connection rate limiter for the MQTT TLS port.
  *
  * Counts incoming TCP SYN packets (new connection attempts) to port 8883,
- * per source IPv4 address, in a fixed time window. When one source sends
- * more than `max_syn` SYNs inside `window_ms`, further SYNs from it are
- * dropped until the window ends, and the drop is logged to dmesg.
+ * per source address (IPv4 and IPv6), in a fixed time window. When one
+ * source sends more than `max_syn` SYNs inside `window_ms`, further SYNs
+ * from it are dropped until the window ends, and the drop is logged to dmesg.
  *
  * Why: a flood of TLS handshakes is expensive for Mosquitto (each one costs
  * CPU for crypto). Dropping excess SYNs in the kernel stops the flood before
@@ -20,17 +20,21 @@
 #include <linux/kernel.h>
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv4.h>
+#include <linux/netfilter_ipv6.h>
 #include <linux/ip.h>
+#include <linux/ipv6.h>
 #include <linux/tcp.h>
 #include <linux/skbuff.h>
 #include <linux/jiffies.h>
 #include <linux/spinlock.h>
-#include <linux/hash.h>
+#include <linux/jhash.h>
+#include <linux/random.h>
+#include <net/ipv6.h>
 #include <net/net_namespace.h>
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Group 4");
-MODULE_DESCRIPTION("Per-source SYN rate limit for the MQTT TLS port");
+MODULE_DESCRIPTION("Per-source SYN rate limit for the MQTT TLS port (IPv4 + IPv6)");
 
 static unsigned short port = 8883;
 module_param(port, ushort, 0444);
@@ -45,66 +49,62 @@ module_param(window_ms, uint, 0444);
 MODULE_PARM_DESC(window_ms, "Window length in ms");
 
 /*
- * Fixed-size table keyed by source IP. Two IPs that hash to the same slot
- * simply replace each other; that is good enough for a demo and keeps
- * memory use constant no matter how many fake source IPs an attacker uses.
+ * Fixed-size table keyed by source address. IPv4 addresses are stored as
+ * IPv4-mapped IPv6 (::ffff:a.b.c.d) so both families share one table.
+ * Memory use is constant no matter how many source addresses an attacker uses.
+ *
+ * Collisions: while a slot's window is active, a different source that hashes
+ * to the same slot SHARES its counter instead of resetting it. Otherwise two
+ * attackers in the same slot could take turns and keep resetting each other's
+ * count. The cost is that an innocent source colliding with an attacker may
+ * be limited too (fail closed).
  */
 #define TABLE_BITS 8
 #define TABLE_SIZE (1 << TABLE_BITS)
 
 struct src_entry {
-	__be32 saddr;
+	struct in6_addr saddr;      /* last source seen in this slot */
 	unsigned long window_start; /* jiffies */
 	unsigned int count;
+	bool active;
 	bool logged;                /* already logged a drop in this window */
 };
 
 static struct src_entry table[TABLE_SIZE];
 static DEFINE_SPINLOCK(table_lock);
+static u32 hash_seed;
 
 static atomic64_t total_syn = ATOMIC64_INIT(0);
 static atomic64_t total_dropped = ATOMIC64_INIT(0);
 
-static unsigned int synlimit_hook(void *priv, struct sk_buff *skb,
-				  const struct nf_hook_state *state)
+static bool is_new_conn_to_port(const struct tcphdr *tcph)
 {
-	struct iphdr *iph;
-	struct tcphdr _tcph, *tcph;
+	/* Only new connection attempts: SYN set, ACK not set. */
+	return ntohs(tcph->dest) == port && tcph->syn && !tcph->ack;
+}
+
+/* Returns NF_DROP or NF_ACCEPT for a SYN to `port` from `saddr`. */
+static unsigned int check_source(const struct in6_addr *saddr)
+{
 	struct src_entry *e;
 	unsigned long now = jiffies;
 	unsigned long win = msecs_to_jiffies(window_ms);
-	unsigned int count;
 	bool drop = false, log_it = false;
-
-	if (!skb)
-		return NF_ACCEPT;
-
-	iph = ip_hdr(skb);
-	if (!iph || iph->protocol != IPPROTO_TCP)
-		return NF_ACCEPT;
-
-	tcph = skb_header_pointer(skb, iph->ihl * 4, sizeof(_tcph), &_tcph);
-	if (!tcph)
-		return NF_ACCEPT;
-
-	/* Only new connection attempts: SYN set, ACK not set. */
-	if (ntohs(tcph->dest) != port || !tcph->syn || tcph->ack)
-		return NF_ACCEPT;
 
 	atomic64_inc(&total_syn);
 
 	spin_lock_bh(&table_lock);
-	e = &table[hash_32((__force u32)iph->saddr, TABLE_BITS)];
-	if (e->saddr != iph->saddr || time_after(now, e->window_start + win)) {
-		/* new source in this slot, or the window expired: start over */
-		e->saddr = iph->saddr;
+	e = &table[jhash(saddr, sizeof(*saddr), hash_seed) & (TABLE_SIZE - 1)];
+	if (!e->active || time_after(now, e->window_start + win)) {
+		/* empty slot, or the window expired: start a new window */
+		e->active = true;
 		e->window_start = now;
 		e->count = 0;
 		e->logged = false;
 	}
+	e->saddr = *saddr;
 	e->count++;
-	count = e->count;
-	if (count > max_syn) {
+	if (e->count > max_syn) {
 		drop = true;
 		if (!e->logged) {
 			e->logged = true;
@@ -117,18 +117,81 @@ static unsigned int synlimit_hook(void *priv, struct sk_buff *skb,
 		return NF_ACCEPT;
 
 	atomic64_inc(&total_dropped);
-	/* One line per source per window, so the flood can't flood dmesg too. */
-	if (log_it)
-		pr_warn("mqtt_synlimit: DROP SYN from %pI4 to port %u (more than %u SYN in %u ms)\n",
-			&iph->saddr, port, max_syn, window_ms);
+	/* One line per slot per window, so the flood can't flood dmesg too. */
+	if (log_it) {
+		if (ipv6_addr_v4mapped(saddr))
+			pr_warn("mqtt_synlimit: DROP SYN from %pI4 to port %u (more than %u SYN in %u ms)\n",
+				&saddr->s6_addr32[3], port, max_syn, window_ms);
+		else
+			pr_warn("mqtt_synlimit: DROP SYN from %pI6c to port %u (more than %u SYN in %u ms)\n",
+				saddr, port, max_syn, window_ms);
+	}
 	return NF_DROP;
 }
 
-static struct nf_hook_ops synlimit_ops = {
-	.hook     = synlimit_hook,
-	.pf       = NFPROTO_IPV4,
-	.hooknum  = NF_INET_LOCAL_IN,   /* packets addressed to this machine */
-	.priority = NF_IP_PRI_FIRST,
+static unsigned int synlimit_hook_v4(void *priv, struct sk_buff *skb,
+				     const struct nf_hook_state *state)
+{
+	struct iphdr *iph;
+	struct tcphdr _tcph, *tcph;
+	struct in6_addr saddr;
+
+	if (!skb)
+		return NF_ACCEPT;
+	iph = ip_hdr(skb);
+	if (!iph || iph->protocol != IPPROTO_TCP)
+		return NF_ACCEPT;
+	tcph = skb_header_pointer(skb, iph->ihl * 4, sizeof(_tcph), &_tcph);
+	if (!tcph || !is_new_conn_to_port(tcph))
+		return NF_ACCEPT;
+
+	ipv6_addr_set_v4mapped(iph->saddr, &saddr);
+	return check_source(&saddr);
+}
+
+static unsigned int synlimit_hook_v6(void *priv, struct sk_buff *skb,
+				     const struct nf_hook_state *state)
+{
+	struct ipv6hdr *ip6h;
+	struct tcphdr _tcph, *tcph;
+	u8 nexthdr;
+	__be16 frag_off;
+	int offset;
+
+	if (!skb)
+		return NF_ACCEPT;
+	ip6h = ipv6_hdr(skb);
+	if (!ip6h)
+		return NF_ACCEPT;
+
+	/* Walk past any IPv6 extension headers to find the TCP header. */
+	nexthdr = ip6h->nexthdr;
+	offset = ipv6_skip_exthdr(skb, sizeof(*ip6h), &nexthdr, &frag_off);
+	if (offset < 0 || nexthdr != IPPROTO_TCP)
+		return NF_ACCEPT;
+	if (ntohs(frag_off) & ~0x7)
+		return NF_ACCEPT; /* non-first fragment: no TCP header here */
+
+	tcph = skb_header_pointer(skb, offset, sizeof(_tcph), &_tcph);
+	if (!tcph || !is_new_conn_to_port(tcph))
+		return NF_ACCEPT;
+
+	return check_source(&ip6h->saddr);
+}
+
+static struct nf_hook_ops synlimit_ops[] = {
+	{
+		.hook     = synlimit_hook_v4,
+		.pf       = NFPROTO_IPV4,
+		.hooknum  = NF_INET_LOCAL_IN,   /* packets addressed to this machine */
+		.priority = NF_IP_PRI_FIRST,
+	},
+	{
+		.hook     = synlimit_hook_v6,
+		.pf       = NFPROTO_IPV6,
+		.hooknum  = NF_INET_LOCAL_IN,
+		.priority = NF_IP6_PRI_FIRST,
+	},
 };
 
 static int __init synlimit_init(void)
@@ -140,19 +203,21 @@ static int __init synlimit_init(void)
 		return -EINVAL;
 	}
 
-	ret = nf_register_net_hook(&init_net, &synlimit_ops);
+	get_random_bytes(&hash_seed, sizeof(hash_seed));
+
+	ret = nf_register_net_hooks(&init_net, synlimit_ops, ARRAY_SIZE(synlimit_ops));
 	if (ret) {
-		pr_err("mqtt_synlimit: nf_register_net_hook failed (%d)\n", ret);
+		pr_err("mqtt_synlimit: nf_register_net_hooks failed (%d)\n", ret);
 		return ret;
 	}
-	pr_info("mqtt_synlimit: loaded, port=%u max_syn=%u window_ms=%u\n",
+	pr_info("mqtt_synlimit: loaded (IPv4+IPv6), port=%u max_syn=%u window_ms=%u\n",
 		port, max_syn, window_ms);
 	return 0;
 }
 
 static void __exit synlimit_exit(void)
 {
-	nf_unregister_net_hook(&init_net, &synlimit_ops);
+	nf_unregister_net_hooks(&init_net, synlimit_ops, ARRAY_SIZE(synlimit_ops));
 	pr_info("mqtt_synlimit: unloaded, saw %lld SYN, dropped %lld\n",
 		atomic64_read(&total_syn), atomic64_read(&total_dropped));
 }

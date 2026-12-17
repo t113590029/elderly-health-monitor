@@ -1,6 +1,6 @@
 # kernel – Linux 核心模組（Netfilter 連線速率限制）
 
-`mqtt_synlimit` hooks Netfilter (`NF_INET_LOCAL_IN`) and counts TCP SYN packets
+`mqtt_synlimit` hooks Netfilter (`NF_INET_LOCAL_IN`, **IPv4 and IPv6**) and counts TCP SYN packets
 (new connection attempts) to the broker's TLS port **8883**, per source IP.
 If one IP sends more than `max_syn` SYNs within `window_ms`, the extra SYNs are
 dropped and one line per window is written to `dmesg`.
@@ -64,6 +64,11 @@ python3 tests/syn_burst.py --host 127.0.0.1 --port 8883 --count 50
 sudo dmesg | grep mqtt_synlimit
 # mqtt_synlimit: DROP SYN from 127.0.0.1 to port 8883 (more than 10 SYN in 1000 ms)
 
+# IPv6 也會被擋（M2 review #1）：
+python3 tests/syn_burst.py --host ::1 --port 8883 --count 50
+sudo dmesg | grep mqtt_synlimit
+# mqtt_synlimit: DROP SYN from ::1 to port 8883 (more than 10 SYN in 1000 ms)
+
 # 正常裝置不受影響：模擬器一般只連一次
 ```
 
@@ -75,4 +80,14 @@ sudo dmesg | grep mqtt_synlimit
 - **只看 SYN（SYN=1、ACK=0）**：已建立連線的正常資料不受影響。
 - **固定大小雜湊表（256 格）**：攻擊者偽造再多來源 IP，記憶體用量也不會增加。
 - **dmesg 限流**：每個來源每個時間窗只記一行，避免攻擊順便灌爆 log。
-- **限制**：只處理 IPv4；雜湊碰撞時兩個 IP 會共用一格（demo 規模可接受）。
+- **IPv4＋IPv6**：兩個 hook（`NFPROTO_IPV4`、`NFPROTO_IPV6`）共用同一張表；IPv4 位址存成 IPv4-mapped IPv6（`::ffff:a.b.c.d`）。IPv6 會跳過擴充標頭（`ipv6_skip_exthdr`）再找 TCP header，所以不能用 IPv6 繞過（M2 review #1）。
+- **雜湊碰撞**：雜湊用 `jhash`＋載入時隨機 seed（攻擊者猜不到哪些 IP 會落在同一格）。時間窗還沒結束時，落在同一格的其他來源會**共用計數**而不是重置，兩個攻擊者無法輪流發送讓計數一直歸零（review #2）。代價：無辜的 IP 若剛好和攻擊者同一格也會被限制（寧可錯擋，不漏放）。
+
+## 已知限制（報告請註明）
+
+- **偽造大量來源 IP 的 SYN flood**：每個 IP 只送幾個 SYN，就不會超過單一來源的門檻。對策：開啟 SYN cookies（Ubuntu 預設已開），確認：
+  ```bash
+  sysctl net.ipv4.tcp_syncookies     # 應為 1
+  ```
+- **固定時間窗**：在窗口交界前後各送 10 個，短時間內最多可通過 2×`max_syn` 個（review #4）。改用滑動視窗或 token bucket 可以改善；demo 規模可接受。
+- 只保護本機（`LOCAL_IN`），不處理轉送的封包。

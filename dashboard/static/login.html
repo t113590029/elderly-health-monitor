@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登入｜獨居長者健康監測</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="login-page">
+  <form id="login-form" class="login-box" autocomplete="on">
+    <h1>獨居長者健康監測</h1>
+    <label>帳號
+      <input id="username" name="username" autocomplete="username" required maxlength="64">
+    </label>
+    <label>密碼
+      <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="72">
+    </label>
+    <button type="submit" id="submit">登入</button>
+    <p id="error" role="alert" hidden></p>
+  </form>
+  <script src="/login.js"></script>
+</body>
+</html>

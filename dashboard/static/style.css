@@ -1,7 +1,8 @@
 body { font-family: system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #222; }
 header { display: flex; align-items: baseline; gap: 1rem; padding: 1rem 2rem; background: #fff; border-bottom: 1px solid #ddd; }
 header h1 { font-size: 1.3rem; margin: 0; }
-#updated { color: #777; font-size: .85rem; }
+.spacer { flex: 1; }
+#updated, .hint { color: #777; font-size: .85rem; }
 main { padding: 1rem 2rem; max-width: 900px; }
 section { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 1rem; margin-bottom: 1rem; }
 h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
@@ -9,7 +10,20 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #eee; }
 #devices tr { cursor: pointer; }
 #devices tr:hover { background: #f0f4ff; }
+#devices tr.selected { background: #e3ebff; }
+button { font: inherit; padding: .35rem .8rem; border: 1px solid #bbb; border-radius: 4px; background: #fff; cursor: pointer; }
+button:hover { background: #f0f0f0; }
+button[type=submit] { background: #2457c5; color: #fff; border-color: #2457c5; }
+button[type=submit]:hover { background: #1d47a3; }
+.inline-form { display: flex; gap: .5rem; align-items: center; margin-top: .75rem; }
+input { font: inherit; padding: .35rem .5rem; border: 1px solid #bbb; border-radius: 4px; }
+code { background: #f0f0f0; padding: .1rem .3rem; border-radius: 3px; user-select: all; }
 .ok { color: #1a7f37; }
 .stale { color: #b35900; font-weight: 600; }
 .alert { color: #c62828; font-weight: 600; }
 #error { color: #c62828; }
+
+.login-page { display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+.login-box { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 2rem; width: 300px; display: flex; flex-direction: column; gap: 1rem; }
+.login-box h1 { font-size: 1.2rem; margin: 0; text-align: center; }
+.login-box label { display: flex; flex-direction: column; gap: .3rem; }
