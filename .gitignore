@@ -32,3 +32,7 @@ modules.order
 
 # macOS
 .DS_Store
+
+# 任何 .env 變體都擋掉（例如多了空白的 ".env "、.env.local）
+.env*
+!.env.example

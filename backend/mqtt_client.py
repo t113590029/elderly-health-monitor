@@ -10,8 +10,10 @@ from pathlib import Path
 from database import (
     get_server_time,
     save_vitals,
-    save_heartbeat
+    save_heartbeat,
+    get_vitals
 )
+from alert import check_reading, send_alert
 
 # MQTT Broker 設定
 MQTT_HOST = os.getenv("MQTT_HOST", "127.0.0.1")
@@ -127,6 +129,10 @@ def on_message(client, userdata, message):
         if message_type == "vitals":
             validate_vitals(data)
             save_vitals(device_id, data, received_at)
+
+            # 異常偵測 → Telegram 警報
+            for alert_type in check_reading(data, get_vitals(device_id)):
+                send_alert(device_id, alert_type)
 
         elif message_type == "heartbeat":
             save_heartbeat(device_id, received_at)
