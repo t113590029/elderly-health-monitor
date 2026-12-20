@@ -47,7 +47,12 @@ ALERT_TEXT = {
     "fall": "偵測到跌倒",
     "hr_high": "心率持續過高",
     "hr_low": "心率持續過低",
+    "offline": "裝置離線（超過 1 分鐘沒有收到資料）",
 }
+
+OFFLINE_SECONDS = 60       # heartbeat 每 10 秒一次，超過 60 秒沒消息視為離線
+OFFLINE_CHECK_EVERY = 15   # 每 15 秒檢查一次
+_offline = set()           # 已經通知過「這一次離線」的裝置
 
 _last_sent = {}            # {(device_id, alert_type): 上次通知的時間}
 _lock = threading.Lock()
@@ -173,3 +178,51 @@ def send_alert(device_id, alert_type):
         args=(device_id, alert_type, recipients, sent_at),
         daemon=True,
     ).start()
+
+
+# ==================== 裝置離線警報 ====================
+
+def check_offline(devices, now, first_scan=False):
+    """回傳「剛變成離線」、需要通知的裝置。
+    每次離線只通知一次；裝置恢復後再離線才會再通知。
+    first_scan=True：backend 剛啟動時本來就離線的裝置（例如舊的測試裝置）只記錄、不通知。"""
+    to_alert = []
+    for device in devices:
+        device_id = device["device_id"]
+        try:
+            last_seen = datetime.fromisoformat(device["last_seen"])
+        except (TypeError, ValueError):
+            continue
+        if last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        if (now - last_seen).total_seconds() > OFFLINE_SECONDS:
+            if device_id not in _offline:
+                _offline.add(device_id)
+                if not first_scan:
+                    to_alert.append(device_id)
+        else:
+            _offline.discard(device_id)      # 恢復連線
+    return to_alert
+
+
+def _offline_loop(stop_event):
+    from database import get_devices
+    first_scan = True
+    while not stop_event.is_set():
+        try:
+            now = datetime.now(timezone.utc)
+            for device_id in check_offline(get_devices(), now, first_scan):
+                print(f"[Alert] 裝置離線：{device_id}")
+                send_alert(device_id, "offline")
+            first_scan = False
+        except Exception as error:
+            print(f"[Alert] 離線檢查失敗：{type(error).__name__}")
+        stop_event.wait(OFFLINE_CHECK_EVERY)
+
+
+def start_offline_watcher():
+    """在背景定期檢查裝置是否離線；回傳 Event，set() 後停止。"""
+    stop_event = threading.Event()
+    threading.Thread(target=_offline_loop, args=(stop_event,), daemon=True).start()
+    print(f"[Alert] 離線偵測啟動：超過 {OFFLINE_SECONDS} 秒沒資料就通知")
+    return stop_event

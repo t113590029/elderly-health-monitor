@@ -4,6 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 import alert
+from datetime import datetime, timedelta, timezone
 from alert import check_reading
 from unittest import mock
 
@@ -105,6 +106,34 @@ class TestRecipients(unittest.TestCase):
         with mock.patch.object(alert, "_send_telegram", return_value=False):
             alert._deliver("dev01", "fall", [("111", "family"), ("222", "caregiver")], sent_at=0)
         self.assertTrue(alert.should_send("dev01", "fall", now=3))
+
+
+class TestOffline(unittest.TestCase):
+    def setUp(self):
+        alert._offline.clear()
+        self.now = datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc)
+
+    def dev(self, device_id, seconds_ago):
+        return {"device_id": device_id,
+                "last_seen": (self.now - timedelta(seconds=seconds_ago)).isoformat()}
+
+    def test_online_device_not_alerted(self):
+        self.assertEqual(alert.check_offline([self.dev("dev01", 10)], self.now), [])
+
+    def test_offline_device_alerted_once(self):
+        devices = [self.dev("dev01", 120)]
+        self.assertEqual(alert.check_offline(devices, self.now), ["dev01"])
+        self.assertEqual(alert.check_offline(devices, self.now), [])
+
+    def test_alert_again_after_recovery(self):
+        alert.check_offline([self.dev("dev01", 120)], self.now)
+        alert.check_offline([self.dev("dev01", 5)], self.now)       # 恢復
+        self.assertEqual(alert.check_offline([self.dev("dev01", 120)], self.now), ["dev01"])
+
+    def test_first_scan_does_not_alert_old_devices(self):
+        devices = [self.dev("old-test-device", 86400)]
+        self.assertEqual(alert.check_offline(devices, self.now, first_scan=True), [])
+        self.assertEqual(alert.check_offline(devices, self.now), [])
 
 
 if __name__ == "__main__":
