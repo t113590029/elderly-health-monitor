@@ -88,3 +88,25 @@ openssl ca -config ~/iot-ca-backup/ca-db/ca.cnf -cert certs/ca.crt -keyfile cert
 ### 注意
 - CRL 有效期 30 天（`Next Update`）。過期後 broker 會拒絕所有裝置，正式環境要排程定期重新產生 CRL。
 - broker 只在啟動時讀 CRL，更新後要重啟（或送 SIGHUP）。
+
+## 部署到 VM（只開 8883）
+
+`broker/mosquitto.vm.conf` 是 VM 專用設定：只開 8883（TLS + 雙向認證），不再開 1883；寫法相容 mosquitto 2.0 / 2.1。
+
+### 需要放到 VM `certs/` 的檔案
+- `ca.crt`、`ca.crl`（公開）
+- `broker.crt`、`broker.key`（broker.key 用 scp 直接放到 VM，權限 600，不要經過 LINE／GitHub）
+
+### 啟動
+~~~bash
+chmod 600 certs/broker.key broker/acl
+mosquitto -c broker/mosquitto.vm.conf -v
+~~~
+注意：Ubuntu 18.04 的 apt 版 mosquitto 是 1.4，太舊，需要 2.0 以上。
+
+### 本機測試結果（同一份設定，只把路徑和 port 改成本機）
+| 測試 | 結果 |
+|---|---|
+| dev01（合法憑證） | 連線成功、資料正常 |
+| dev03（已撤銷） | 被拒絕，10 秒內無法完成連線 |
+| 沒有憑證 | `Error: The connection was lost` |
