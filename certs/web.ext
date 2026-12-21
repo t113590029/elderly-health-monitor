@@ -1,0 +1,2 @@
+subjectAltName=DNS:elderly.local,DNS:localhost,IP:127.0.0.1,IP:VM_IP_HERE
+extendedKeyUsage=serverAuth

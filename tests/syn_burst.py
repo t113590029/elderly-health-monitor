@@ -7,23 +7,27 @@ counts how many succeed vs. time out. Run it against OUR OWN VM only.
     python3 tests/syn_burst.py --serve --port 8883
     # terminal 2: the burst
     python3 tests/syn_burst.py --host 127.0.0.1 --port 8883 --count 50
+    python3 tests/syn_burst.py --host ::1 --port 8883 --count 50   # IPv6
 
 Expected:
   module NOT loaded -> 50 connected, 0 blocked
-  module loaded     -> about max_syn (10) connected, the rest blocked,
+  module loaded     -> about max_syn (10) connected, the rest dropped,
                        and `dmesg | grep mqtt_synlimit` shows a DROP line
 """
 import argparse
 import socket
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 
 def serve(port):
     # Large backlog so the listener itself never refuses a burst.
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # Dual-stack: one socket accepts both IPv4 and IPv6 (::1) connections.
+    srv = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("0.0.0.0", port))
+    srv.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    srv.bind(("::", port))
     srv.listen(256)
     print(f"test listener on port {port}, Ctrl+C to stop")
     try:
@@ -37,25 +41,39 @@ def serve(port):
 
 
 def burst(host, port, count, timeout):
-    # Fire all attempts at the same moment (one thread each), so the whole
-    # burst lands inside one rate-limit window.
+    # All threads wait at a barrier, then connect at the same moment, so the
+    # whole burst lands inside one rate-limit window.
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    barrier = threading.Barrier(count)
+
     def attempt(_):
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s = socket.socket(family, socket.SOCK_STREAM)
         s.settimeout(timeout)
         try:
+            barrier.wait()
             s.connect((host, port))
-            return True
+            return "connected"
+        except socket.timeout:
+            # No answer at all: the SYN was silently dropped (kernel module).
+            return "dropped"
+        except ConnectionRefusedError:
+            # The host answered with RST: nothing is listening on the port.
+            return "refused"
         except OSError:
-            return False
+            return "other"
         finally:
             s.close()
 
     start = time.time()
     with ThreadPoolExecutor(max_workers=count) as pool:
         results = list(pool.map(attempt, range(count)))
-    ok = sum(results)
+    n = {k: results.count(k) for k in ("connected", "dropped", "refused", "other")}
     print(f"{count} attempts in {time.time() - start:.2f}s: "
-          f"{ok} connected, {count - ok} blocked/timed out")
+          f"{n['connected']} connected, {n['dropped']} dropped (timed out)"
+          + (f", {n['refused']} refused" if n["refused"] else "")
+          + (f", {n['other']} other errors" if n["other"] else ""))
+    if n["refused"]:
+        print("  note: 'refused' means no listener on that port/address - not the kernel module")
 
 
 def main():

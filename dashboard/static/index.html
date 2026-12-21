@@ -4,16 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>獨居長者健康監測</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header>
     <h1>獨居長者健康監測</h1>
     <span id="updated"></span>
+    <span class="spacer"></span>
+    <span id="whoami"></span>
+    <button id="logout" type="button">登出</button>
   </header>
 
   <main>
-    <section>
+    <p id="error" role="alert" hidden></p>
+
+    <!-- family + doctor -->
+    <section id="devices-section" hidden>
       <h2>裝置</h2>
       <table>
         <thead><tr><th>裝置</th><th>最後一筆資料時間</th><th>狀態</th></tr></thead>
@@ -21,7 +27,7 @@
       </table>
     </section>
 
-    <section>
+    <section id="vitals-section" hidden>
       <h2>最近紀錄 <span id="vitals-device"></span></h2>
       <table>
         <thead><tr><th>收到時間</th><th>心率</th><th>跌倒</th><th>活動</th></tr></thead>
@@ -29,9 +35,36 @@
       </table>
     </section>
 
-    <p id="error" hidden></p>
+    <!-- family only: who may see this device -->
+    <section id="perm-section" hidden>
+      <h2>存取權限 <span id="perm-device"></span></h2>
+      <table>
+        <thead><tr><th>使用者 ID</th><th>帳號</th><th>角色</th><th>授權時間</th><th></th></tr></thead>
+        <tbody id="perms"></tbody>
+      </table>
+      <form id="grant-form" class="inline-form">
+        <label>授權給使用者 ID <input id="grant-user" type="number" min="1" required></label>
+        <button type="submit">新增授權</button>
+      </form>
+      <p class="hint">只能授權醫師或照護者帳號。</p>
+    </section>
+
+    <!-- caregiver -->
+    <section id="caregiver-section" hidden>
+      <h2>照護者</h2>
+      <p>照護者帳號不能查看健康資料，只會透過 Telegram 收到警報。請先綁定 Telegram。</p>
+    </section>
+
+    <!-- family + caregiver -->
+    <section id="telegram-section" hidden>
+      <h2>Telegram 警報</h2>
+      <p>按下按鈕取得綁定碼，在 5 分鐘內私訊給小組的 Telegram Bot。</p>
+      <button id="bind-code" type="button">取得綁定碼</button>
+      <button id="unbind" type="button">解除綁定</button>
+      <p id="bind-result" hidden></p>
+    </section>
   </main>
 
-  <script src="app.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>
