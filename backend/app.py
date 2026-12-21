@@ -4,6 +4,7 @@ from functools import wraps
 from flask import Flask, jsonify, request, session, g
 from database import init_db, get_user_by_username, get_devices, get_vitals, get_alert_recipients
 from mqtt_client import start_mqtt, stop_mqtt
+from alert import start_offline_watcher
 from auth import verify_password, DUMMY_PASSWORD_HASH
 from database import create_session, validate_session, revoke_session
 from database import get_authorized_devices, get_authorized_vitals
@@ -498,6 +499,9 @@ if __name__ == "__main__":
     # 啟動 MQTT 背景執行緒
     mqtt_client = start_mqtt()
 
+    # 啟動裝置離線偵測（長時間沒有 heartbeat → Telegram 通知）
+    offline_watcher = start_offline_watcher()
+
     try:
         # 啟動 Flask
         app.run(
@@ -507,5 +511,6 @@ if __name__ == "__main__":
         )
 
     finally:
-        # 結束程式時關閉 MQTT
+        # 結束程式時關閉離線偵測與 MQTT
+        offline_watcher.set()
         stop_mqtt(mqtt_client)
