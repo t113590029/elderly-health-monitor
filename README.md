@@ -77,7 +77,7 @@ VM 部署（只開 8883、nginx HTTPS、kernel module）請見 `broker/README.md
 | --- | --- |
 | `tests/test_alert.py` | 20/20 通過 |
 | `tests/test_backend_m3.py` | 36/36 通過 |
-| dev01 冒充寫入 dev02 topic | broker 拒絕（Denied PUBLISH） |
+| dev02 冒充寫入 dev01 topic | broker 拒絕（Denied PUBLISH） |
 | 撤銷 dev03 憑證後連線 | TLS 握手失敗（certificate verify failed） |
 | SYN flood 50 個連線 | 未載入模組 50/50 進入；載入後 10 通過、40 丟棄 |
 | 整合測試 | 心率過高、跌倒、離線三種 Telegram 警報皆正常送達 |
